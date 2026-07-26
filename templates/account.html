@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% from "icons.html" import icon %}
+{% block content %}
+<main class="bible">
+  <header class="bible-head">
+    <a href="{{ url_for('more_hub') }}" class="bible-back" aria-label="Back">{{ icon('chevron-left', 22) }}</a>
+    <h1 class="bible-title">Your account</h1>
+    <span style="width:2.4rem"></span>
+  </header>
+
+  <p class="bible-lede">
+    Signed in as <strong>{{ m['email'] }}</strong>{% if m['name'] %} ({{ m['name'] }}){% endif %}.
+  </p>
+
+  <section class="admin-panel">
+    <h2 class="section-label">Saved to your account</h2>
+    <div class="notif-counts">
+      {% for label, n in counts.items() %}
+        <div class="notif-count-row"><span>{{ label }}</span><strong>{{ n }}</strong></div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <nav class="bible-list" style="margin-top:1.6rem;">
+    <a href="{{ url_for('saved_verses') }}" class="bible-row">
+      <span class="bible-row-icon">{{ icon('bookmark', 20) }}</span>
+      <span class="bible-row-body">
+        <span class="bible-row-title">Saved verses</span>
+      </span>
+      {{ icon('chevron-right', 18) }}
+    </a>
+    <a href="{{ url_for('reading_plans') }}" class="bible-row">
+      <span class="bible-row-icon">{{ icon('calendar', 20) }}</span>
+      <span class="bible-row-body">
+        <span class="bible-row-title">Reading plans</span>
+      </span>
+      {{ icon('chevron-right', 18) }}
+    </a>
+    <a href="{{ url_for('prayer_journal') }}" class="bible-row">
+      <span class="bible-row-icon">{{ icon('book', 20) }}</span>
+      <span class="bible-row-body">
+        <span class="bible-row-title">Prayer journal</span>
+      </span>
+      {{ icon('chevron-right', 18) }}
+    </a>
+  </nav>
+
+  <form method="post" action="{{ url_for('signout') }}" style="margin-top:2rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn-ghost" style="width:100%;">Sign out</button>
+  </form>
+</main>
+{% endblock %}

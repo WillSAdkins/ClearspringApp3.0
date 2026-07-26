@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: clearspring-app
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
+    envVars:
+      - key: RENDER
+        value: "1"
+      - key: HTTPS_ONLY
+        value: "1"
+      - key: CHURCH_DB
+        value: "/var/data/church.db"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: PYTHON_VERSION
+        value: "3.12.0"
+    disk:
+      name: church-data
+      mountPath: /var/data
+      sizeGB: 1

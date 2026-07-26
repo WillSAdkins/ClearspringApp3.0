@@ -1,0 +1,480 @@
+{% extends "base.html" %}
+{% from "icons.html" import icon %}
+{% block content %}
+
+<div class="reader-bar">
+  <a href="{{ url_for('bible_chapters', book_slug=book.slug) }}" class="reader-bar-back" aria-label="Chapters">
+    {{ icon('chevron-left', 22) }}
+  </a>
+  <button class="reader-bar-ref" id="refBtn" type="button">
+    {{ book.name }} {{ chapter }}
+  </button>
+  <div class="reader-bar-trans">
+    {% for code, name in translations.items() %}
+      <a href="{{ url_for('bible_read_chapter', book_slug=book.slug, chapter=chapter, translation=code) }}"
+         class="trans-pill {{ 'on' if translation == code }}">{{ code | upper }}</a>
+    {% endfor %}
+  </div>
+</div>
+
+<main class="reader">
+
+  {% if error %}
+    <div class="reader-error">
+      <p><strong>Couldn't load this chapter.</strong></p>
+      <p>The Bible text service may be temporarily unavailable. You can read this passage at
+         <a href="{{ gateway_url }}" target="_blank" rel="noopener">Bible Gateway</a>.</p>
+    </div>
+  {% else %}
+    <article class="scripture" id="scripture">
+      {% for v in data.verses %}<span class="v" data-ref="{{ book.name }} {{ chapter }}:{{ v.verse }}" data-translation="{{ translation }}" data-text="{{ v.text.strip() }}" data-num="{{ v.verse }}"><sup class="vn">{{ v.verse }}</sup>{{ v.text.strip() }} </span>{% endfor %}
+    </article>
+    <p class="reader-credit">{{ data.translation_name }}</p>
+  {% endif %}
+
+  <nav class="reader-paging">
+    {% if chapter > 1 %}
+      <a href="{{ url_for('bible_read_chapter', book_slug=book.slug, chapter=chapter-1, translation=translation) }}" class="page-btn">
+        {{ icon('chevron-left', 18) }} <span>{{ book.name }} {{ chapter - 1 }}</span>
+      </a>
+    {% else %}<span></span>{% endif %}
+    {% if chapter < book.chapters %}
+      <a href="{{ url_for('bible_read_chapter', book_slug=book.slug, chapter=chapter+1, translation=translation) }}" class="page-btn">
+        <span>{{ book.name }} {{ chapter + 1 }}</span> {{ icon('chevron-right', 18) }}
+      </a>
+    {% endif %}
+  </nav>
+</main>
+
+{% if study_enabled %}
+<!-- Study assistant -->
+<button type="button" id="studyOpen" class="study-fab" aria-label="Ask about this passage">
+  {{ icon('message', 20) }}<span>Study help</span>
+</button>
+
+<div class="study-panel" id="studyPanel" hidden>
+  <div class="study-inner">
+    <div class="study-head">
+      <div>
+        <p class="study-title">Study help</p>
+        <p class="study-ref">{{ book.name }} {{ chapter }}</p>
+      </div>
+      <button type="button" id="studyClose" class="study-close" aria-label="Close">✕</button>
+    </div>
+
+    <div class="study-disclaimer">
+      This is an AI study aid, not our church speaking. It summarises how
+      different Christian teachers have read a passage — it doesn't tell you what
+      Clearspring believes. Please check anything important with a pastor.
+    </div>
+
+    <div class="study-thread" id="studyThread">
+      <div class="study-suggestions" id="studySuggest">
+        <button type="button" class="study-chip">What is this passage about?</button>
+        <button type="button" class="study-chip">What's the historical context?</button>
+        <button type="button" class="study-chip">Do Christians read this differently?</button>
+        <button type="button" class="study-chip">What do the key words mean?</button>
+      </div>
+    </div>
+
+    <form class="study-form" id="studyForm">
+      <input type="text" id="studyInput" placeholder="Ask about this passage…"
+             maxlength="500" autocomplete="off">
+      <button type="submit" id="studySend" class="study-send">{{ icon('chevron-right', 20) }}</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<!-- Action sheet: appears when verses are selected or a phrase is highlighted -->
+<div class="vsheet" id="vsheet" hidden>
+  <div class="vsheet-inner">
+    <p class="vsheet-ref" id="vsheetRef"></p>
+    <p class="vsheet-hint" id="vsheetHint">Tap more verses to add them</p>
+    <div class="vsheet-actions">
+      <button type="button" class="vsheet-btn" id="vsheetSave">
+        {{ icon('bookmark', 20) }}<span id="vsheetSaveLabel">Save</span>
+      </button>
+      <button type="button" class="vsheet-btn" id="vsheetHighlight">
+        {{ icon('bookmark', 20) }}<span id="vsheetHighlightLabel">Highlight</span>
+      </button>
+      <button type="button" class="vsheet-btn" id="vsheetCopy">
+        {{ icon('check', 20) }}<span>Copy</span>
+      </button>
+      <button type="button" class="vsheet-btn" id="vsheetClose">
+        <span>Done</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='reading-position.js') }}"></script>
+<script src="{{ url_for('static', filename='saved-verses.js') }}"></script>
+<script src="{{ url_for('static', filename='highlights.js') }}"></script>
+<script>
+(function () {
+  const sheet = document.getElementById("vsheet");
+  if (!sheet) return;
+
+  const BOOK = {{ book.name | tojson }};
+  const CHAPTER = {{ chapter }};
+  const TRANSLATION = {{ translation | tojson }};
+
+  const refEl = document.getElementById("vsheetRef");
+  const hintEl = document.getElementById("vsheetHint");
+  const saveBtn = document.getElementById("vsheetSave");
+  const saveLabel = document.getElementById("vsheetSaveLabel");
+  const hlBtn = document.getElementById("vsheetHighlight");
+  const hlLabel = document.getElementById("vsheetHighlightLabel");
+  const copyBtn = document.getElementById("vsheetCopy");
+  const closeBtn = document.getElementById("vsheetClose");
+
+  const verses = [...document.querySelectorAll(".v")];
+  let selected = [];        // verse elements, in document order
+  let phrase = null;        // { ref, text } when a phrase is selected
+
+  /* ---------- helpers ---------- */
+
+  function sortSelection() {
+    selected.sort((a, b) => Number(a.dataset.num) - Number(b.dataset.num));
+  }
+
+  function selectionLabel() {
+    if (phrase) return phrase.ref;
+    if (!selected.length) return "";
+    sortSelection();
+    const nums = selected.map((el) => Number(el.dataset.num));
+    // Collapse consecutive runs: 16,17,18 -> 16-18
+    const runs = [];
+    let start = nums[0], prev = nums[0];
+    for (let i = 1; i < nums.length; i++) {
+      if (nums[i] === prev + 1) { prev = nums[i]; continue; }
+      runs.push(start === prev ? `${start}` : `${start}-${prev}`);
+      start = prev = nums[i];
+    }
+    runs.push(start === prev ? `${start}` : `${start}-${prev}`);
+    return `${BOOK} ${CHAPTER}:${runs.join(", ")}`;
+  }
+
+  function selectionText() {
+    if (phrase) return phrase.text;
+    sortSelection();
+    return selected.map((el) => el.dataset.text).join(" ");
+  }
+
+  function allSaved() {
+    if (!selected.length) return false;
+    return selected.every((el) =>
+      window.SavedVerses.isSaved(el.dataset.ref, TRANSLATION)
+    );
+  }
+
+  /* ---------- sheet ---------- */
+
+  function openSheet() {
+    refEl.textContent = selectionLabel();
+    if (phrase) {
+      hintEl.textContent = "Highlight this phrase";
+      saveBtn.hidden = true;
+      hlLabel.textContent = window.Highlights.exists(phrase.ref, phrase.text, TRANSLATION)
+        ? "Remove highlight" : "Highlight";
+    } else {
+      hintEl.textContent = selected.length > 1
+        ? `${selected.length} verses selected`
+        : "Tap more verses to add them";
+      saveBtn.hidden = false;
+      saveLabel.textContent = allSaved() ? "Saved" : "Save";
+      hlLabel.textContent = "Highlight";
+    }
+    sheet.hidden = false;
+    requestAnimationFrame(() => sheet.classList.add("up"));
+  }
+
+  function closeSheet() {
+    sheet.classList.remove("up");
+    verses.forEach((v) => v.classList.remove("sel"));
+    selected = [];
+    phrase = null;
+    window.getSelection().removeAllRanges();
+    setTimeout(() => { sheet.hidden = true; }, 220);
+  }
+
+  /* ---------- verse selection (tap to add) ---------- */
+
+  function toggleVerse(el) {
+    phrase = null;
+    const i = selected.indexOf(el);
+    if (i >= 0) {
+      selected.splice(i, 1);
+      el.classList.remove("sel");
+    } else {
+      selected.push(el);
+      el.classList.add("sel");
+    }
+    if (selected.length) openSheet(); else closeSheet();
+  }
+
+  verses.forEach((el) => {
+    el.addEventListener("click", (e) => {
+      // A real text selection means the reader is picking words, not tapping.
+      const sel = window.getSelection();
+      if (sel && String(sel).trim().length > 1) return;
+      e.stopPropagation();
+      toggleVerse(el);
+    });
+
+    // Desktop: double-click a word to highlight just that word.
+    el.addEventListener("dblclick", (e) => {
+      const sel = window.getSelection();
+      const word = String(sel).trim();
+      if (!word) return;
+      e.stopPropagation();
+      verses.forEach((v) => v.classList.remove("sel"));
+      selected = [];
+      phrase = { ref: el.dataset.ref, text: word };
+      openSheet();
+    });
+  });
+
+  /* ---------- phrase selection (drag / long-press) ---------- */
+
+  document.addEventListener("selectionchange", () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    const text = String(sel).trim();
+    if (text.length < 2) return;
+
+    // Only react when the selection sits inside the scripture text.
+    const node = sel.anchorNode;
+    const holder = node && (node.nodeType === 1 ? node : node.parentElement);
+    const verseEl = holder && holder.closest ? holder.closest(".v") : null;
+    if (!verseEl) return;
+
+    verses.forEach((v) => v.classList.remove("sel"));
+    selected = [];
+    phrase = { ref: verseEl.dataset.ref, text };
+    openSheet();
+  });
+
+  /* ---------- actions ---------- */
+
+  saveBtn.addEventListener("click", () => {
+    if (!selected.length) return;
+    const shouldSave = !allSaved();
+    selected.forEach((el) => {
+      const isSaved = window.SavedVerses.isSaved(el.dataset.ref, TRANSLATION);
+      if (shouldSave && !isSaved) {
+        window.SavedVerses.save(el.dataset.ref, el.dataset.text, TRANSLATION);
+      } else if (!shouldSave && isSaved) {
+        window.SavedVerses.remove(el.dataset.ref, TRANSLATION);
+      }
+    });
+    saveLabel.textContent = shouldSave ? "Saved" : "Save";
+    markSaved();
+  });
+
+  hlBtn.addEventListener("click", () => {
+    if (phrase) {
+      if (window.Highlights.exists(phrase.ref, phrase.text, TRANSLATION)) {
+        window.Highlights.remove(phrase.ref, phrase.text, TRANSLATION);
+      } else {
+        window.Highlights.add(phrase.ref, phrase.text, TRANSLATION);
+      }
+    } else {
+      selected.forEach((el) => {
+        window.Highlights.add(el.dataset.ref, el.dataset.text, TRANSLATION);
+      });
+    }
+    applyHighlights();
+    closeSheet();
+  });
+
+  copyBtn.addEventListener("click", () => {
+    const text = `"${selectionText()}" — ${selectionLabel()}`;
+    if (navigator.clipboard) navigator.clipboard.writeText(text);
+    closeSheet();
+  });
+
+  closeBtn.addEventListener("click", closeSheet);
+
+  /* ---------- rendering saved + highlighted state ---------- */
+
+  function markSaved() {
+    verses.forEach((v) => {
+      v.classList.toggle(
+        "saved",
+        window.SavedVerses.isSaved(v.dataset.ref, TRANSLATION)
+      );
+    });
+  }
+
+  function escapeRe(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function applyHighlights() {
+    const items = window.Highlights.forChapter(BOOK, CHAPTER, TRANSLATION);
+
+    verses.forEach((v) => {
+      const num = v.dataset.num;
+      const original = v.dataset.text;
+      const mine = items.filter((h) => h.ref === v.dataset.ref);
+
+      // Rebuild the verse using DOM nodes rather than an HTML string. The
+      // verse text comes from an external API, so it must never be treated
+      // as markup — textContent guarantees it is rendered as plain text.
+      v.textContent = "";
+
+      const sup = document.createElement("sup");
+      sup.className = "vn";
+      sup.textContent = num;
+      v.appendChild(sup);
+
+      if (!mine.length) {
+        v.appendChild(document.createTextNode(original + " "));
+        return;
+      }
+
+      // Find every span to highlight, longest phrases first so overlapping
+      // highlights don't split each other.
+      const ranges = [];
+      mine.sort((a, b) => b.text.length - a.text.length).forEach((h) => {
+        let from = 0;
+        while (true) {
+          const at = original.indexOf(h.text, from);
+          if (at === -1) break;
+          const end = at + h.text.length;
+          // Skip anything overlapping a range we've already claimed.
+          if (!ranges.some((r) => at < r.end && end > r.start)) {
+            ranges.push({ start: at, end });
+          }
+          from = at + 1;
+        }
+      });
+      ranges.sort((a, b) => a.start - b.start);
+
+      let cursor = 0;
+      ranges.forEach((r) => {
+        if (r.start > cursor) {
+          v.appendChild(document.createTextNode(original.slice(cursor, r.start)));
+        }
+        const mark = document.createElement("mark");
+        mark.className = "hl";
+        mark.textContent = original.slice(r.start, r.end);
+        v.appendChild(mark);
+        cursor = r.end;
+      });
+      if (cursor < original.length) {
+        v.appendChild(document.createTextNode(original.slice(cursor)));
+      }
+      v.appendChild(document.createTextNode(" "));
+    });
+  }
+
+  /* ---------- start ---------- */
+
+  // Remember where they are, so home can offer to continue.
+  if (window.ReadingPosition) {
+    window.ReadingPosition.setPosition(BOOK, {{ book.slug | tojson }}, CHAPTER, TRANSLATION);
+  }
+
+  markSaved();
+  applyHighlights();
+
+  // Pull anything saved on another device, then repaint
+  if (window.SavedVerses.syncWithAccount) {
+    window.SavedVerses.syncWithAccount().then((signedIn) => {
+      if (signedIn) markSaved();
+    });
+  }
+
+  // If signed in, pull anything highlighted on another device.
+  window.Highlights.pullFromAccount().then((signedIn) => {
+    if (signedIn) applyHighlights();
+  });
+})();
+</script>
+
+{% if study_enabled %}
+<script>
+(function () {
+  const panel = document.getElementById("studyPanel");
+  const openBtn = document.getElementById("studyOpen");
+  const closeBtn = document.getElementById("studyClose");
+  const form = document.getElementById("studyForm");
+  const input = document.getElementById("studyInput");
+  const send = document.getElementById("studySend");
+  const thread = document.getElementById("studyThread");
+  const suggest = document.getElementById("studySuggest");
+
+  const REF = {{ (book.name ~ " " ~ chapter) | tojson }};
+  const PASSAGE = (document.getElementById("scripture") || {}).innerText || "";
+
+  function open() {
+    panel.hidden = false;
+    requestAnimationFrame(() => panel.classList.add("up"));
+    setTimeout(() => input.focus(), 300);
+  }
+  function close() {
+    panel.classList.remove("up");
+    setTimeout(() => { panel.hidden = true; }, 240);
+  }
+
+  openBtn.addEventListener("click", open);
+  closeBtn.addEventListener("click", close);
+
+  function addBubble(text, who) {
+    const el = document.createElement("div");
+    el.className = "study-bubble " + who;
+    // Render paragraphs, but never as HTML — this is model output.
+    text.split(/\n\n+/).forEach((para) => {
+      const p = document.createElement("p");
+      p.textContent = para.trim();
+      el.appendChild(p);
+    });
+    thread.appendChild(el);
+    thread.scrollTop = thread.scrollHeight;
+    return el;
+  }
+
+  async function askQuestion(question) {
+    if (!question) return;
+    if (suggest) suggest.remove();
+
+    addBubble(question, "me");
+    input.value = "";
+    send.disabled = true;
+
+    const thinking = addBubble("Thinking…", "ai thinking");
+
+    try {
+      const res = await fetch("/api/study/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, ref: REF, text: PASSAGE.slice(0, 2500) }),
+      });
+      const data = await res.json();
+      thinking.remove();
+      addBubble(data.answer || "No answer came back.", "ai");
+    } catch (e) {
+      thinking.remove();
+      addBubble("Couldn't reach the study assistant. Please try again.", "ai");
+    } finally {
+      send.disabled = false;
+      input.focus();
+    }
+  }
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    askQuestion(input.value.trim());
+  });
+
+  document.querySelectorAll(".study-chip").forEach((chip) => {
+    chip.addEventListener("click", () => askQuestion(chip.textContent.trim()));
+  });
+})();
+</script>
+{% endif %}
+
+{% endblock %}
